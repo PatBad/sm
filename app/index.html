@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=6">
 </head>
 <body>
 <header>
@@ -45,6 +45,7 @@
       <button id="btn-test">Test keys</button>
     </div>
     <div id="test-result" class="hint"></div>
+    <p class="hint">App version <span id="app-version"></span></p>
   </section>
 
   <!-- Pairing -->
@@ -145,8 +146,9 @@
   <div id="send-status" class="send-status"></div>
 </footer>
 
-<script src="../relay.js"></script>
-<script src="prompts.js"></script>
-<script src="app.js"></script>
+<script>window.SM_PAGE_VERSION = "6";</script>
+<script src="../relay.js?v=6"></script>
+<script src="prompts.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

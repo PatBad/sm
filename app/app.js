@@ -2,6 +2,17 @@
 // person's own Claude/OpenAI keys (same prompts as the desktop extension) and
 // sends the result, encrypted, to a clinic computer through relay.js.
 
+const APP_VERSION = "6";
+
+// GitHub Pages lets browsers cache files for 10 minutes, so after an update the
+// phone could run a new page with an old script (or the reverse). If the two
+// disagree, reload once, bypassing the cache.
+if (window.SM_PAGE_VERSION !== APP_VERSION && !sessionStorage.getItem("sm_reloaded_for_" + APP_VERSION)) {
+  sessionStorage.setItem("sm_reloaded_for_" + APP_VERSION, "1");
+  caches?.keys?.().then(keys => Promise.all(keys.map(k => caches.delete(k)))).finally(() => location.reload());
+  throw new Error("version mismatch, reloading");
+}
+
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const OPENAI_TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions";
 const DEFAULT_MODEL = "claude-opus-5"; // same as SoapMaster desktop v1.21.0
@@ -787,6 +798,7 @@ $("btn-test").addEventListener("click", (e) => busy(e.currentTarget, "Testing…
 
 // ── start ─────────────────────────────────────────────────────────────────────
 
+$("app-version").textContent = APP_VERSION;
 loadDraft();
 fillSettings();
 renderPair();
@@ -825,5 +837,5 @@ window.addEventListener("appinstalled", () => {
 });
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js?v=6").catch(() => {});
 }
