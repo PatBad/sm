@@ -539,6 +539,34 @@ if (!window.MediaRecorder) {
   $("btn-record").textContent = "Recording not supported here";
 }
 
+// ── Install as a home-screen app ──────────────────────────────────────────────
+
+const isInstalled = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+let installEvent = null;
+if (!isInstalled) {
+  $("install-card").classList.remove("hidden");
+  $("install-text").innerHTML = "Then it opens from its own icon, full screen. In Chrome tap <b>⋮</b> (top right) then <b>Install app</b> or <b>Add to Home screen</b>.";
+}
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installEvent = e;
+  $("install-card").classList.remove("hidden");
+  $("btn-install").classList.remove("hidden");
+  $("install-text").textContent = "Then it opens from its own icon, full screen, like any other app.";
+});
+$("btn-install").addEventListener("click", async () => {
+  if (!installEvent) return;
+  installEvent.prompt();
+  const { outcome } = await installEvent.userChoice;
+  installEvent = null;
+  $("btn-install").classList.add("hidden");
+  if (outcome === "accepted") $("install-card").classList.add("hidden");
+});
+window.addEventListener("appinstalled", () => {
+  $("install-card").classList.add("hidden");
+  toast("Installed. Open SoapMaster from its home-screen icon from now on.");
+});
+
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }

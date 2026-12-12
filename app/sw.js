@@ -1,7 +1,7 @@
 // Network first, so a new version is picked up as soon as the phone is online;
 // the cached copy only opens the app when there's no signal. API calls and the
 // relay are never cached.
-const CACHE = "sm-shell-v2";
+const CACHE = "sm-shell-v3";
 const SHELL = ["./", "index.html", "app.css", "app.js", "prompts.js", "../relay.js", "manifest.webmanifest", "icon-192.png"];
 
 self.addEventListener("install", e => {

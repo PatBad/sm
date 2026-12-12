@@ -1,5 +1,7 @@
 {
+  "id": "/sm/app/",
   "name": "SoapMaster Mobile",
+  "description": "Draft SOAP notes on your phone and send them to a clinic computer.",
   "short_name": "SoapMaster",
   "start_url": "./",
   "scope": "./",
