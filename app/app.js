@@ -460,8 +460,9 @@ $("btn-send").addEventListener("click", (e) => busy(e.currentTarget, "Sending…
     await SMRelay.send(pairCode(), note);
     const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     $("send-status").textContent = `Sent at ${t} to code ${SMRelay.prettyCode(pairCode())}`;
-    toast("Sent. It shows up on the computer within a few seconds.");
+    toast("Sent. On the computer, check the code at the top of the page matches " + SMRelay.prettyCode(pairCode()) + ".");
   } catch (err) {
+    $("send-status").textContent = "Not sent: " + err.message;
     toast("Couldn't send: " + err.message, "error");
   }
 }));

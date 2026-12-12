@@ -17,12 +17,22 @@ const SMRelay = (() => {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
 
+  // The last character is a check digit over the first seven, so a typo on
+  // the clinic computer is caught at once instead of silently opening an
+  // empty channel that never receives anything.
+  function checkChar(body) {
+    let sum = 0;
+    for (let i = 0; i < body.length; i++) sum += (i + 1) * CODE_ALPHABET.indexOf(body[i]);
+    return CODE_ALPHABET[sum % CODE_ALPHABET.length];
+  }
+
   function newCode() {
     const out = [];
-    const buf = new Uint32Array(CODE_LENGTH);
+    const buf = new Uint32Array(CODE_LENGTH - 1);
     crypto.getRandomValues(buf);
     for (const n of buf) out.push(CODE_ALPHABET[n % CODE_ALPHABET.length]);
-    return out.join("");
+    const body = out.join("");
+    return body + checkChar(body);
   }
 
   // Accepts what a person types: spaces, dashes, lower case. Returns "" when
@@ -31,6 +41,7 @@ const SMRelay = (() => {
     const c = String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (c.length !== CODE_LENGTH) return "";
     for (const ch of c) if (!CODE_ALPHABET.includes(ch)) return "";
+    if (checkChar(c.slice(0, -1)) !== c.slice(-1)) return "";
     return c;
   }
 
@@ -106,10 +117,16 @@ const SMRelay = (() => {
     for (let i = 0; i < n; i++) {
       const piece = JSON.stringify({ v: 1, id, i, n, d: body.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS) });
       let res;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
       try {
-        res = await fetch(`${RELAY_BASE}/${topic}`, { method: "POST", body: piece });
+        res = await fetch(`${RELAY_BASE}/${topic}`, { method: "POST", body: piece, signal: controller.signal });
       } catch (e) {
-        throw new Error("couldn't reach the relay (ntfy.sh). Check the phone's internet connection.");
+        throw new Error(e.name === "AbortError"
+          ? "the relay (ntfy.sh) didn't answer within 20 seconds. Check the phone's signal and try again."
+          : "couldn't reach the relay (ntfy.sh). Check the phone's internet connection.");
+      } finally {
+        clearTimeout(timer);
       }
       if (!res.ok) {
         const t = await res.text().catch(() => "");
@@ -175,7 +192,14 @@ const SMRelay = (() => {
       if (stopped || typeof EventSource !== "function") { startPolling(); return; }
       let errors = 0;
       es = new EventSource(`${RELAY_BASE}/${channel.topic}/sse?since=${encodeURIComponent(lastId || RELAY_SINCE)}`);
-      es.onopen = () => { errors = 0; onStatus("Connected. New notes appear here automatically.", "ok"); };
+      es.onopen = () => {
+        errors = 0;
+        onStatus("Connected. New notes appear here automatically.", "ok");
+        // ntfy can take a few seconds to make a just-sent message visible to
+        // ?since=, so a note sent moments before this page connected could
+        // fall between the first poll and the live stream. Look once more.
+        setTimeout(() => { if (!stopped) poll().catch(() => {}); }, 5000);
+      };
       es.onmessage = (ev) => { try { handleMessage(JSON.parse(ev.data)); } catch {} };
       es.onerror = () => {
         errors += 1;

@@ -182,7 +182,7 @@
         document.title = "● SOAP pickup — new note";
         setTimeout(() => { document.title = "SOAP pickup"; }, 4000);
       },
-      onStatus: setStatus,
+      onStatus: (text, kind) => setStatus(`Code ${SMRelay.prettyCode(code)} · ${text}`, kind),
     });
     bumpIdle();
   }
@@ -206,7 +206,7 @@
     e.preventDefault();
     const code = SMRelay.normaliseCode($("code").value);
     if (!code) {
-      $("err").textContent = "That doesn't look right. The code is 8 letters and numbers, like K7QM-4XHP.";
+      $("err").textContent = "That code doesn't match. Check each character against your phone (8 letters and numbers, e.g. K7QM-4XHP).";
       return;
     }
     unlock(code);
