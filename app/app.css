@@ -1,0 +1,52 @@
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font-family: -apple-system, Roboto, "Segoe UI", sans-serif; background: #f4f5f8; color: #1f2937; font-size: 16px; padding-bottom: 96px; }
+header { background: #1B2A4A; color: #F2E9D8; padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 5; }
+header img { width: 30px; height: 30px; }
+header h1 { font-size: 18px; margin: 0; flex: 1; font-weight: 600; }
+.icon-btn { background: none; border: 0; color: #F2E9D8; font-size: 24px; padding: 4px 8px; }
+main { padding: 10px; max-width: 720px; margin: 0 auto; }
+.card { background: #fff; border-radius: 12px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.07); }
+h2 { font-size: 15px; margin: 0 0 8px; color: #1B2A4A; }
+label { display: block; font-size: 13px; color: #4b5563; margin-bottom: 8px; }
+input, textarea { width: 100%; font: inherit; font-size: 16px; border: 1px solid #d1d5db; border-radius: 8px; padding: 9px; background: #fff; color: inherit; }
+textarea { resize: vertical; line-height: 1.4; }
+input:focus, textarea:focus { outline: none; border-color: #C9A24B; }
+button { font: inherit; font-size: 15px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; color: #1B2A4A; padding: 10px 14px; }
+button:disabled { opacity: .5; }
+button.primary { background: #1B2A4A; color: #fff; border-color: #1B2A4A; }
+button.small { padding: 6px 10px; font-size: 13px; }
+button.busy { opacity: .7; }
+.row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.row > button { flex: 1; }
+.row.spread { justify-content: space-between; align-items: center; margin-top: 0; }
+.row.spread > button { flex: 0; }
+.hint { font-size: 12px; color: #6b7280; margin: 8px 0 0; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; color: #1f2937; }
+.check input { width: 20px; height: 20px; }
+.pair { display: flex; align-items: center; gap: 10px; background: #1B2A4A; color: #F2E9D8; }
+.pair-label { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; opacity: .8; }
+.pair-code { font-family: ui-monospace, Consolas, monospace; font-size: 26px; font-weight: 700; letter-spacing: 2px; color: #fff; }
+.pair-help { font-size: 12px; flex: 1; line-height: 1.35; }
+.pair-help b { color: #C9A24B; word-break: break-all; }
+.pair button { background: transparent; color: #F2E9D8; border-color: #C9A24B; }
+.patient { display: flex; gap: 8px; }
+.patient input { flex: 1; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.tabs button { flex: 1; }
+.tabs button.active { background: #C9A24B; border-color: #C9A24B; color: #1B2A4A; font-weight: 600; }
+.vitals { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
+.vitals label { margin: 0; font-size: 11px; }
+.vitals input { padding: 7px 4px; text-align: center; }
+.sec { margin-bottom: 10px; }
+.sec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-weight: 600; font-size: 14px; }
+.record { background: #b91c1c; color: #fff; border-color: #b91c1c; font-weight: 600; }
+.record.active { background: #1B2A4A; border-color: #1B2A4A; }
+.rec-status { margin-top: 8px; font-size: 14px; padding: 8px; border-radius: 8px; background: #fef2f2; color: #991b1b; }
+.rec-status.done { background: #f0fdf4; color: #166534; }
+.sendbar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid #e5e7eb; padding: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 5; }
+.send { width: 100%; font-size: 18px; font-weight: 600; background: #C9A24B; border-color: #C9A24B; color: #1B2A4A; padding: 13px; }
+.send-status { font-size: 12px; text-align: center; color: #6b7280; margin-top: 4px; min-height: 1em; }
+.toast { position: fixed; left: 12px; right: 12px; bottom: 100px; background: #1f2937; color: #fff; padding: 12px 14px; border-radius: 10px; font-size: 14px; z-index: 10; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.toast.error { background: #991b1b; }
+.hidden { display: none !important; }

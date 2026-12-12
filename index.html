@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>SOAP pickup</title>
+<link rel="icon" href="app/icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; background: #f4f5f8; color: #1f2937; }
+  header { background: #1B2A4A; color: #F2E9D8; padding: 12px 20px; display: flex; align-items: center; gap: 12px; }
+  header img { width: 34px; height: 34px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; flex: 1; }
+  header button { background: transparent; color: #F2E9D8; border: 1px solid #C9A24B; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px; }
+  .unlock { max-width: 440px; margin: 60px auto; background: #fff; border-radius: 12px; padding: 28px; box-shadow: 0 2px 10px rgba(0,0,0,.08); text-align: center; }
+  .unlock h2 { margin: 0 0 6px; font-size: 20px; }
+  .unlock p { color: #6b7280; margin: 0 0 18px; font-size: 14px; }
+  .unlock input { width: 100%; font-size: 30px; letter-spacing: 4px; text-align: center; text-transform: uppercase; padding: 10px; border: 2px solid #cbd5e1; border-radius: 8px; font-family: ui-monospace, Consolas, monospace; }
+  .unlock input:focus { outline: none; border-color: #C9A24B; }
+  .unlock button { margin-top: 14px; width: 100%; font-size: 17px; padding: 12px; background: #1B2A4A; color: #fff; border: 0; border-radius: 8px; cursor: pointer; }
+  .err { color: #b91c1c; margin-top: 10px; min-height: 1.2em; font-size: 14px; }
+  .status { font-size: 13px; padding: 8px 12px; border-radius: 6px; margin-bottom: 14px; background: #e5e7eb; }
+  .status.ok { background: #dcfce7; color: #166534; }
+  .status.warn { background: #fef3c7; color: #92400e; }
+  .status.error { background: #fee2e2; color: #991b1b; }
+  .empty { color: #6b7280; text-align: center; padding: 40px 0; }
+  .note { background: #fff; border-radius: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.08); margin-bottom: 20px; overflow: hidden; }
+  .note.old { opacity: .7; }
+  .note-head { display: flex; align-items: baseline; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #eef0f3; background: #fbfaf6; }
+  .note-head .label { font-weight: 600; font-size: 16px; flex: 1; }
+  .note-head .time { color: #6b7280; font-size: 13px; }
+  .note-head .badge { background: #C9A24B; color: #1B2A4A; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 10px; }
+  .sec { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #f1f2f4; }
+  .sec:last-child { border-bottom: 0; }
+  .sec-name { font-weight: 600; font-size: 14px; }
+  .sec-name button { display: block; margin-top: 8px; width: 120px; font-size: 15px; padding: 9px 0; background: #1B2A4A; color: #fff; border: 0; border-radius: 7px; cursor: pointer; }
+  .sec-name button.done { background: #15803d; }
+  .sec pre { margin: 0; white-space: pre-wrap; word-wrap: break-word; font-family: inherit; font-size: 14px; line-height: 1.45; max-height: 260px; overflow: auto; }
+  footer { color: #9ca3af; font-size: 12px; text-align: center; padding: 20px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <img src="app/icon-192.png" alt="">
+  <h1>SOAP pickup</h1>
+  <button id="btn-check" class="hidden" title="Look for new notes now">Check now</button>
+  <button id="btn-lock" class="hidden">Lock &amp; clear</button>
+</header>
+
+<main>
+  <section id="unlock" class="unlock">
+    <h2>Enter the code from your phone</h2>
+    <p>It's shown at the top of the SoapMaster app. Nothing is stored on this computer.</p>
+    <form id="unlock-form" autocomplete="off">
+      <input id="code" maxlength="12" placeholder="XXXX-XXXX" spellcheck="false" autocomplete="off" autofocus>
+      <button type="submit">Open notes</button>
+    </form>
+    <div id="err" class="err"></div>
+  </section>
+
+  <section id="inbox" class="hidden">
+    <div id="status" class="status">Connecting…</div>
+    <div id="notes"></div>
+    <div id="empty" class="empty">Waiting for a note. Tap <b>Send to computer</b> on your phone.</div>
+  </section>
+</main>
+<footer>Notes are end-to-end encrypted with your code. Closing this tab or pressing Lock &amp; clear removes them from this computer.</footer>
+
+<script src="relay.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const SECTIONS = [
+    ["history", "History"],
+    ["physicalExam", "Physical Exam"],
+    ["assessment", "Assessment"],
+    ["plan", "Plan"],
+    ["procedure", "Procedure note"],
+  ];
+  const IDLE_LOCK_MS = 2 * 60 * 60 * 1000; // lock a forgotten tab after 2 hours of no activity
+  let listener = null;
+  let idleTimer = null;
+  const received = new Map();
+
+  function bumpIdle() {
+    clearTimeout(idleTimer);
+    if (listener) idleTimer = setTimeout(lock, IDLE_LOCK_MS);
+  }
+  ["click", "keydown", "mousemove"].forEach(ev => document.addEventListener(ev, bumpIdle, { passive: true }));
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    }
+  }
+
+  function fmtTime(ms) {
+    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function render() {
+    const list = [...received.values()].sort((a, b) => b.sentAt - a.sentAt);
+    $("empty").classList.toggle("hidden", list.length > 0);
+    const box = $("notes");
+    box.textContent = "";
+    list.forEach((note, idx) => {
+      const card = document.createElement("article");
+      card.className = "note" + (idx > 0 ? " old" : "");
+      const head = document.createElement("div");
+      head.className = "note-head";
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = note.label || "Untitled patient";
+      const time = document.createElement("span");
+      time.className = "time";
+      time.textContent = "sent " + fmtTime(note.sentAt);
+      head.append(label);
+      if (idx === 0) {
+        const b = document.createElement("span");
+        b.className = "badge"; b.textContent = "LATEST";
+        head.append(b);
+      }
+      head.append(time);
+      card.append(head);
+
+      for (const [key, name] of SECTIONS) {
+        const text = (note.soap && note.soap[key]) || (key === "procedure" ? note.procedure : "");
+        if (!text || !text.trim()) continue;
+        const row = document.createElement("div");
+        row.className = "sec";
+        const left = document.createElement("div");
+        left.className = "sec-name";
+        left.textContent = name;
+        const btn = document.createElement("button");
+        btn.textContent = "Copy";
+        btn.addEventListener("click", async () => {
+          const ok = await copyText(text);
+          btn.textContent = ok ? "Copied ✓" : "Copy failed";
+          btn.classList.toggle("done", ok);
+          setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("done"); }, 2500);
+        });
+        left.append(btn);
+        const pre = document.createElement("pre");
+        pre.textContent = text;
+        row.append(left, pre);
+        card.append(row);
+      }
+      box.append(card);
+    });
+  }
+
+  function setStatus(text, kind) {
+    const el = $("status");
+    el.textContent = text;
+    el.className = "status " + (kind || "");
+  }
+
+  function unlock(code) {
+    sessionStorage.setItem("sm_code", code);
+    $("unlock").classList.add("hidden");
+    $("inbox").classList.remove("hidden");
+    $("btn-lock").classList.remove("hidden");
+    $("btn-check").classList.remove("hidden");
+    listener = SMRelay.listen(code, {
+      onNote(note, meta) {
+        if (!note || typeof note !== "object") return;
+        note.sentAt = note.sentAt || meta.relayTime;
+        received.set(meta.id, note);
+        render();
+        document.title = "● SOAP pickup — new note";
+        setTimeout(() => { document.title = "SOAP pickup"; }, 4000);
+      },
+      onStatus: setStatus,
+    });
+    bumpIdle();
+  }
+
+  function lock() {
+    if (listener) listener.stop();
+    listener = null;
+    received.clear();
+    sessionStorage.removeItem("sm_code");
+    $("notes").textContent = "";
+    $("code").value = "";
+    $("err").textContent = "";
+    $("inbox").classList.add("hidden");
+    $("btn-lock").classList.add("hidden");
+    $("btn-check").classList.add("hidden");
+    $("unlock").classList.remove("hidden");
+    $("code").focus();
+  }
+
+  $("unlock-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const code = SMRelay.normaliseCode($("code").value);
+    if (!code) {
+      $("err").textContent = "That doesn't look right. The code is 8 letters and numbers, like K7QM-4XHP.";
+      return;
+    }
+    unlock(code);
+  });
+  $("btn-lock").addEventListener("click", lock);
+  $("btn-check").addEventListener("click", () => listener && listener.checkNow());
+
+  if (!window.crypto || !crypto.subtle) {
+    $("err").textContent = "This browser can't decrypt notes. Open the page over https in Chrome or Edge.";
+  }
+  const saved = sessionStorage.getItem("sm_code");
+  if (saved) unlock(saved);
+})();
+</script>
+</body>
+</html>
