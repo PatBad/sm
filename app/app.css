@@ -53,3 +53,14 @@ button.busy { opacity: .7; }
 .install { border: 2px solid #C9A24B; }
 .install p { font-size: 14px; margin: 6px 0 8px; color: #374151; }
 .install button { width: 100%; }
+.lib-day { font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: .5px; margin: 14px 4px 6px; }
+.lib-item { background: #fff; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.07); }
+.lib-item.current { border-left: 4px solid #C9A24B; }
+.lib-item.done { opacity: .6; }
+.lib-main { cursor: pointer; }
+.lib-name { font-weight: 600; font-size: 16px; }
+.lib-meta { font-size: 12px; color: #6b7280; margin-top: 2px; }
+.lib-preview { font-size: 13px; color: #374151; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-actions { display: flex; gap: 6px; margin-top: 8px; }
+.lib-actions button { flex: 1; }
+button.danger { color: #b91c1c; border-color: #fca5a5; }

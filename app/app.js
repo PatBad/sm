@@ -15,8 +15,11 @@ const LS = {
   openai: "sm_key_openai",
   model: "sm_model",
   code: "sm_pair_code",
-  draft: "sm_draft",
+  draft: "sm_draft",      // pre-library single draft, migrated once
+  cases: "sm_cases",
+  current: "sm_current_case",
 };
+const DONE_KEEP_DAYS = 7;  // cases marked done are deleted from the phone after this
 
 const $ = id => document.getElementById(id);
 const SOAP_KEYS = ["history", "physicalExam", "assessment", "plan"];
@@ -43,17 +46,123 @@ async function busy(btn, label, fn) {
   finally { btn.disabled = false; btn.classList.remove("busy"); btn.innerHTML = old; }
 }
 
+// ── Case library ──────────────────────────────────────────────────────────────
+// Every patient is a case saved on the phone. The editor always shows one case
+// (currentId) and every keystroke is saved into it, so moving on to the next
+// consult never loses the last one.
+
+let currentId = null;
+
+function loadCases() {
+  try { return JSON.parse(localStorage.getItem(LS.cases) || "[]"); } catch { return []; }
+}
+
+function storeCases(cases) {
+  try {
+    localStorage.setItem(LS.cases, JSON.stringify(cases));
+  } catch (e) {
+    toast("The phone's storage for this app is full. Delete some finished cases in Saved.", "error");
+  }
+}
+
+function newCaseRecord() {
+  const now = Date.now();
+  return { id: now.toString(36) + Math.random().toString(36).slice(2, 6), createdAt: now, updatedAt: now,
+           sentAt: 0, doneAt: 0, fields: {} };
+}
+
+function caseHasContent(c) {
+  return Object.entries(c.fields || {}).some(([k, v]) => k !== "label" && String(v || "").trim());
+}
+
+function getCase(id) {
+  return loadCases().find(c => c.id === id);
+}
+
+function updateCase(id, mutate) {
+  const cases = loadCases();
+  const c = cases.find(x => x.id === id);
+  if (!c) return null;
+  mutate(c);
+  storeCases(cases);
+  return c;
+}
+
 function saveDraft() {
-  const d = {};
-  for (const id of DRAFT_FIELDS) d[id] = $(id).value;
-  localStorage.setItem(LS.draft, JSON.stringify(d));
+  if (!currentId) return;
+  const fields = {};
+  for (const id of DRAFT_FIELDS) fields[id] = $(id).value;
+  const cases = loadCases();
+  let c = cases.find(x => x.id === currentId);
+  if (!c) { c = newCaseRecord(); c.id = currentId; cases.push(c); }
+  const changed = DRAFT_FIELDS.some(k => (c.fields[k] || "") !== fields[k]);
+  c.fields = fields;
+  if (changed) c.updatedAt = Date.now();
+  storeCases(cases);
+  renderLibraryCount();
+}
+
+function showCase(c) {
+  currentId = c.id;
+  localStorage.setItem(LS.current, c.id);
+  for (const id of DRAFT_FIELDS) $(id).value = c.fields?.[id] || "";
+  undoSnapshot = null;
+  $("btn-undo").classList.add("hidden");
+  if (!rec.active && !rec.drafting) $("rec-status").classList.add("hidden");
+  $("send-status").textContent = c.sentAt ? `Sent at ${fmtClock(c.sentAt)}` : "";
+  $("consent").checked = false;
+  if (!rec.active) $("btn-record").disabled = true;
+  renderLibraryCount();
+}
+
+function startNewCase() {
+  const cases = loadCases();
+  const cur = cases.find(x => x.id === currentId);
+  // Reuse an untouched empty case instead of piling up blanks.
+  if (cur && !caseHasContent(cur) && !cur.fields.label) { showCase(cur); return; }
+  const c = newCaseRecord();
+  cases.push(c);
+  storeCases(cases);
+  showCase(c);
 }
 
 function loadDraft() {
-  try {
-    const d = JSON.parse(localStorage.getItem(LS.draft) || "{}");
-    for (const id of DRAFT_FIELDS) if (typeof d[id] === "string") $(id).value = d[id];
-  } catch {}
+  let cases = loadCases();
+  // One-off migration from the single-draft version.
+  const old = localStorage.getItem(LS.draft);
+  if (old) {
+    try {
+      const d = JSON.parse(old);
+      const c = newCaseRecord();
+      c.fields = d;
+      if (caseHasContent(c)) { cases.push(c); localStorage.setItem(LS.current, c.id); }
+    } catch {}
+    localStorage.removeItem(LS.draft);
+  }
+  // Tidy: drop finished cases after DONE_KEEP_DAYS.
+  const cutoff = Date.now() - DONE_KEEP_DAYS * 86400000;
+  cases = cases.filter(c => !(c.doneAt && c.doneAt < cutoff));
+  storeCases(cases);
+  const cur = cases.find(c => c.id === localStorage.getItem(LS.current));
+  if (cur) showCase(cur); else startNewCase();
+}
+
+// Results from Claude can arrive after the vet has moved on to the next
+// patient. Write them to the case that asked for them, wherever it is now.
+function writeToCase(caseId, values, what) {
+  if (caseId === currentId) {
+    for (const [k, v] of Object.entries(values)) $(k).value = v;
+    saveDraft();
+    return true;
+  }
+  const c = updateCase(caseId, x => { Object.assign(x.fields, values); x.updatedAt = Date.now(); });
+  toast(`${what} for ${c?.fields?.label || "an earlier patient"} is ready in Saved.`);
+  renderLibrary();
+  return false;
+}
+
+function fmtClock(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 function vitalsBlock() {
@@ -132,12 +241,15 @@ function currentSoap() {
   return o;
 }
 
-function applySoap(parsed) {
-  const hasExisting = SOAP_KEYS.some(k => $(k).value.trim());
-  undoSnapshot = hasExisting ? currentSoap() : null;
-  $("btn-undo").classList.toggle("hidden", !undoSnapshot);
-  for (const k of SOAP_KEYS) if (typeof parsed[k] === "string") $(k).value = parsed[k];
-  saveDraft();
+function applySoap(parsed, caseId = currentId) {
+  const values = {};
+  for (const k of SOAP_KEYS) if (typeof parsed[k] === "string") values[k] = parsed[k];
+  if (caseId === currentId) {
+    const hasExisting = SOAP_KEYS.some(k => $(k).value.trim());
+    undoSnapshot = hasExisting ? currentSoap() : null;
+    $("btn-undo").classList.toggle("hidden", !undoSnapshot);
+  }
+  return writeToCase(caseId, values, "The SOAP note");
 }
 
 $("btn-undo").addEventListener("click", () => {
@@ -150,6 +262,7 @@ $("btn-undo").addEventListener("click", () => {
 });
 
 $("btn-distill").addEventListener("click", (e) => busy(e.currentTarget, "Drafting…", async () => {
+  const caseId = currentId;
   const notes = $("notes").value.trim();
   if (!notes) { toast("Type or dictate some notes first.", "error"); return; }
   try {
@@ -158,12 +271,12 @@ $("btn-distill").addEventListener("click", (e) => busy(e.currentTarget, "Draftin
       userContent: `Please distil and structure these veterinary consultation notes into a SOAP record:\n\n${notes}${vitalsBlock()}`,
       maxTokens: 12000,
     });
-    applySoap(parsed);
-    toast("SOAP drafted. Check it, then Send to computer.");
+    if (applySoap(parsed, caseId)) toast("SOAP drafted. Check it, then Send to computer.");
   } catch (err) { toast("Couldn't draft: " + err.message, "error"); }
 }));
 
 $("btn-parse").addEventListener("click", (e) => busy(e.currentTarget, "Sorting…", async () => {
+  const caseId = currentId;
   const notes = $("notes").value.trim();
   if (!notes) { toast("Type or dictate some notes first.", "error"); return; }
   try {
@@ -172,12 +285,12 @@ $("btn-parse").addEventListener("click", (e) => busy(e.currentTarget, "Sorting�
       userContent: `Please parse and categorize these veterinary consultation notes:\n\n${notes}${vitalsBlock()}`,
       maxTokens: 8000,
     });
-    applySoap(parsed);
-    toast("Notes sorted into sections.");
+    if (applySoap(parsed, caseId)) toast("Notes sorted into sections.");
   } catch (err) { toast("Couldn't sort: " + err.message, "error"); }
 }));
 
 $("btn-expand").addEventListener("click", (e) => busy(e.currentTarget, "Expanding…", async () => {
+  const caseId = currentId;
   const n = currentSoap();
   const content = [
     n.history && `HISTORY:\n${n.history}`,
@@ -192,12 +305,12 @@ $("btn-expand").addEventListener("click", (e) => busy(e.currentTarget, "Expandin
       userContent: `Please develop this SOAP record into a fuller, referral-grade version:\n\n${content}${vitalsBlock()}`,
       maxTokens: 16000,
     });
-    applySoap(parsed);
-    toast("Expanded. Undo is at the top of the note.");
+    if (applySoap(parsed, caseId)) toast("Expanded. Undo is at the top of the note.");
   } catch (err) { toast("Couldn't expand: " + err.message, "error"); }
 }));
 
 $("btn-proc").addEventListener("click", (e) => busy(e.currentTarget, "Writing…", async () => {
+  const caseId = currentId;
   const notes = $("proc-notes").value.trim();
   if (!notes) { toast("Add procedure notes first.", "error"); return; }
   try {
@@ -206,9 +319,7 @@ $("btn-proc").addEventListener("click", (e) => busy(e.currentTarget, "Writing…
       userContent: `Please write up this veterinary procedure from the following shorthand notes:\n\n${notes}`,
       maxTokens: 12000,
     });
-    $("procOut").value = text.trim();
-    saveDraft();
-    toast("Procedure note written.");
+    if (writeToCase(caseId, { procOut: text.trim() }, "The procedure note")) toast("Procedure note written.");
   } catch (err) { toast("Couldn't write it: " + err.message, "error"); }
 }));
 
@@ -331,6 +442,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 async function startRecording() {
+  if (rec.drafting) { toast("The last consult is still being drafted. Give it a few seconds.", "error"); return; }
   try { requireKey("openai"); requireKey("anthropic"); }
   catch (e) { toast(e.message, "error"); return; }
   try {
@@ -339,7 +451,7 @@ async function startRecording() {
     toast(e.name === "NotAllowedError" ? "Microphone permission denied. Allow it in Chrome's site settings." : "Microphone error: " + e.message, "error");
     return;
   }
-  Object.assign(rec, { jobs: [], errors: 0, firstError: "", pendingStops: 0, finishing: false,
+  Object.assign(rec, { caseId: currentId, jobs: [], errors: 0, firstError: "", pendingStops: 0, finishing: false,
     paused: false, pausedMs: 0, pauseStart: 0, startedAt: Date.now(), wentHidden: false });
   beginSegment();
   rec.active = true;
@@ -376,13 +488,18 @@ function stopRecording() {
   if (rec.paused) { rec.pausedMs += Date.now() - rec.pauseStart; rec.paused = false; }
   stopSegment();
   rec.finishing = true;
+  rec.drafting = true;
+  // Capture what the vet typed for this patient now; they may move on to the
+  // next patient while this one is transcribed and drafted.
+  rec.typedNotes = rec.caseId === currentId ? $("notes").value.trim() : (getCase(rec.caseId)?.fields?.notes || "").trim();
+  rec.vitals = rec.caseId === currentId ? vitalsBlock() : "";
   rec.stream?.getTracks().forEach(t => t.stop());
   rec.stream = null;
   try { rec.wakeLock?.release(); } catch {}
   $("btn-record").textContent = "● Start recording";
   $("btn-record").classList.remove("active");
   $("btn-pause").classList.add("hidden");
-  setRecStatus("Transcribing…");
+  setRecStatus("Transcribing… You can start the next patient; this one keeps drafting and saves itself.");
   $("btn-record").disabled = true;
   maybeFinish();
 }
@@ -402,15 +519,15 @@ async function maybeFinish() {
       const ss = String(Math.floor(s.start % 60)).padStart(2, "0");
       return `[${mm}:${ss}] ${s.text.trim()}`;
     }).join("\n");
-    const typed = $("notes").value.trim();
+    const typed = rec.typedNotes;
     const typedBlock = typed ? `\n\nVET'S OWN TYPED NOTES (written by the vet during this consult):\n${typed}` : "";
     setRecStatus(`Transcribed${rec.errors ? ` (${rec.errors} piece(s) failed)` : ""}. Drafting SOAP…`);
     const parsed = await callClaudeForJson({
       system: CONSULT_PARSE_PROMPT,
-      userContent: `Please analyze this consult transcript and extract a SOAP note:\n\n${transcript}${typedBlock}${vitalsBlock()}`,
+      userContent: `Please analyze this consult transcript and extract a SOAP note:\n\n${transcript}${typedBlock}${rec.vitals}`,
       maxTokens: 10000,
     });
-    applySoap(parsed);
+    applySoap(parsed, rec.caseId);
     const warn = [
       rec.errors && `${rec.errors} audio piece(s) couldn't be transcribed (${rec.firstError}), so parts of the consult may be missing.`,
       rec.wentHidden && "The app went into the background while recording; Android may have paused the mic.",
@@ -419,6 +536,7 @@ async function maybeFinish() {
   } catch (err) {
     setRecStatus("Couldn't draft from the recording: " + err.message);
   } finally {
+    rec.drafting = false;
     $("btn-record").disabled = !$("consent").checked;
     rec.jobs = [];
   }
@@ -456,9 +574,12 @@ $("btn-send").addEventListener("click", (e) => busy(e.currentTarget, "Sending…
     return;
   }
   const note = { label: $("label").value.trim(), soap, procedure, sentAt: Date.now() };
+  const caseId = currentId;
   try {
     await SMRelay.send(pairCode(), note);
-    const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    updateCase(caseId, c => { c.sentAt = Date.now(); });
+    renderLibraryCount();
+    const t = fmtClock(Date.now());
     $("send-status").textContent = `Sent at ${t} to code ${SMRelay.prettyCode(pairCode())}`;
     toast("Sent. On the computer, check the code at the top of the page matches " + SMRelay.prettyCode(pairCode()) + ".");
   } catch (err) {
@@ -481,22 +602,158 @@ document.querySelectorAll("button.copy").forEach(btn => btn.addEventListener("cl
 
 $("btn-new-patient").addEventListener("click", () => {
   if (rec.active) { toast("Finish the recording first.", "error"); return; }
-  if (!confirm("Clear this patient's notes from the phone and start a new one?")) return;
-  for (const id of DRAFT_FIELDS) $(id).value = "";
-  undoSnapshot = null;
-  $("btn-undo").classList.add("hidden");
-  $("rec-status").classList.add("hidden");
-  $("send-status").textContent = "";
-  $("consent").checked = false;
-  $("btn-record").disabled = true;
   saveDraft();
+  const had = caseHasContent(getCase(currentId) || {});
+  startNewCase();
+  switchTab("soap");
+  if (had) toast("Saved. Find it again under Saved.");
+  $("label").focus();
 });
 
-document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
-  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
-  $("tab-soap").classList.toggle("hidden", b.dataset.tab !== "soap");
-  $("tab-proc").classList.toggle("hidden", b.dataset.tab !== "proc");
+function switchTab(name) {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
+  $("tab-soap").classList.toggle("hidden", name !== "soap");
+  $("tab-proc").classList.toggle("hidden", name !== "proc");
+  $("tab-lib").classList.toggle("hidden", name !== "lib");
+  document.querySelector(".patient").classList.toggle("hidden", name === "lib");
+  $("btn-send").parentElement.classList.toggle("hidden", name === "lib");
+  if (name === "lib") renderLibrary();
+}
+
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+// ── Saved list ────────────────────────────────────────────────────────────────
+
+function renderLibraryCount() {
+  const open = loadCases().filter(c => caseHasContent(c) && !c.doneAt).length;
+  $("lib-count").textContent = open ? ` (${open})` : "";
+}
+
+function caseNote(c) {
+  const f = c.fields || {};
+  return {
+    label: f.label || "",
+    soap: { history: f.history || "", physicalExam: f.physicalExam || "", assessment: f.assessment || "", plan: f.plan || "" },
+    procedure: (f.procOut || "").trim(),
+    sentAt: Date.now(),
+  };
+}
+
+function noteHasOutput(c) {
+  const n = caseNote(c);
+  return SOAP_KEYS.some(k => n.soap[k].trim()) || n.procedure;
+}
+
+function renderLibrary() {
+  const list = $("lib-list");
+  list.textContent = "";
+  const cases = loadCases().filter(caseHasContent).sort((a, b) => b.createdAt - a.createdAt);
+  $("lib-empty").classList.toggle("hidden", cases.length > 0);
+  const unsent = cases.filter(c => !c.doneAt && !c.sentAt && noteHasOutput(c));
+  $("btn-send-unsent").textContent = `Send all unsent to computer (${unsent.length})`;
+  $("btn-send-unsent").disabled = unsent.length === 0;
+
+  let lastDay = "";
+  for (const c of cases) {
+    const day = new Date(c.createdAt).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    if (day !== lastDay) {
+      const h = document.createElement("div");
+      h.className = "lib-day"; h.textContent = day;
+      list.append(h); lastDay = day;
+    }
+    const item = document.createElement("div");
+    item.className = "lib-item" + (c.doneAt ? " done" : "") + (c.id === currentId ? " current" : "");
+    const main = document.createElement("div");
+    main.className = "lib-main";
+    const name = document.createElement("div");
+    name.className = "lib-name";
+    name.textContent = c.fields.label || "Unnamed patient";
+    const meta = document.createElement("div");
+    meta.className = "lib-meta";
+    const state = c.doneAt ? "✓ Done in ezyVet"
+      : c.sentAt ? `Sent ${fmtClock(c.sentAt)}`
+      : noteHasOutput(c) ? "Not sent yet" : "Notes only, no SOAP drafted";
+    const bits = [fmtClock(c.createdAt), state];
+    if (c.id === currentId) bits.push("open now");
+    if (rec.drafting && rec.caseId === c.id) bits.push("drafting…");
+    meta.textContent = bits.join(" · ");
+    const preview = document.createElement("div");
+    preview.className = "lib-preview";
+    preview.textContent = (c.fields.history || c.fields.notes || c.fields.procOut || "").split("\n")[0].slice(0, 90);
+    main.append(name, meta, preview);
+    main.addEventListener("click", () => {
+      if (rec.active && c.id !== currentId) { toast("Finish the recording first.", "error"); return; }
+      saveDraft();
+      showCase(c);
+      switchTab(c.fields.procOut && !c.fields.history ? "proc" : "soap");
+      window.scrollTo({ top: 0 });
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "lib-actions";
+    const send = document.createElement("button");
+    send.className = "small";
+    send.textContent = "Send";
+    send.disabled = !noteHasOutput(c);
+    send.addEventListener("click", () => busy(send, "…", async () => {
+      try {
+        await SMRelay.send(pairCode(), caseNote(c));
+        updateCase(c.id, x => { x.sentAt = Date.now(); });
+        toast(`Sent ${c.fields.label || "patient"} to the computer.`);
+        renderLibrary();
+      } catch (err) { toast("Couldn't send: " + err.message, "error"); }
+    }));
+    const done = document.createElement("button");
+    done.className = "small";
+    done.textContent = c.doneAt ? "Undo done" : "Done";
+    done.addEventListener("click", () => {
+      updateCase(c.id, x => { x.doneAt = x.doneAt ? 0 : Date.now(); });
+      renderLibrary(); renderLibraryCount();
+    });
+    const del = document.createElement("button");
+    del.className = "small danger";
+    del.textContent = "Delete";
+    del.addEventListener("click", () => {
+      if (rec.drafting && rec.caseId === c.id) { toast("Still drafting this one.", "error"); return; }
+      if (!confirm(`Delete ${c.fields.label || "this patient"} from the phone? This can't be undone.`)) return;
+      storeCases(loadCases().filter(x => x.id !== c.id));
+      if (c.id === currentId) startNewCase();
+      renderLibrary(); renderLibraryCount();
+    });
+    actions.append(send, done, del);
+    item.append(main, actions);
+    list.append(item);
+  }
+}
+
+$("btn-send-unsent").addEventListener("click", (e) => busy(e.currentTarget, "Sending…", async () => {
+  saveDraft();
+  const unsent = loadCases().filter(c => caseHasContent(c) && !c.doneAt && !c.sentAt && noteHasOutput(c))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  let sent = 0;
+  for (const c of unsent) {
+    try {
+      await SMRelay.send(pairCode(), caseNote(c));
+      updateCase(c.id, x => { x.sentAt = Date.now(); });
+      sent++;
+    } catch (err) {
+      toast(`Sent ${sent} of ${unsent.length}. Stopped: ${err.message}`, "error");
+      renderLibrary();
+      return;
+    }
+  }
+  toast(`Sent ${sent} patient${sent === 1 ? "" : "s"} to the computer.`);
+  renderLibrary();
 }));
+
+$("btn-clear-done").addEventListener("click", () => {
+  const done = loadCases().filter(c => c.doneAt);
+  if (!done.length) { toast("Nothing is marked done yet."); return; }
+  if (!confirm(`Delete ${done.length} case(s) marked done from the phone?`)) return;
+  storeCases(loadCases().filter(c => !c.doneAt));
+  if (!getCase(currentId)) startNewCase();
+  renderLibrary(); renderLibraryCount();
+});
 
 $("btn-settings").addEventListener("click", () => $("settings").classList.toggle("hidden"));
 

@@ -60,12 +60,13 @@
   <!-- Patient -->
   <section class="card patient">
     <input id="label" placeholder="Patient label, e.g. Bella, Lab (optional)" autocomplete="off">
-    <button id="btn-new-patient" class="small">New patient</button>
+    <button id="btn-new-patient" class="small">+ Next patient</button>
   </section>
 
   <nav class="tabs">
     <button data-tab="soap" class="active">SOAP</button>
     <button data-tab="proc">Procedure</button>
+    <button data-tab="lib">Saved<span id="lib-count"></span></button>
   </nav>
 
   <!-- SOAP tab -->
@@ -122,6 +123,18 @@
     <section class="card">
       <div class="sec"><div class="sec-head"><span>Procedure note</span><button class="small copy" data-copy="procOut">Copy</button></div><textarea id="procOut" rows="12"></textarea></div>
     </section>
+  </div>
+
+  <!-- Saved tab -->
+  <div id="tab-lib" class="hidden">
+    <section class="card">
+      <h2>Saved patients</h2>
+      <p class="hint" style="margin-top:0">Every patient is saved on this phone as you work. Tap one to open it. Cases you mark Done are deleted from the phone after 7 days.</p>
+      <div class="row"><button id="btn-send-unsent" class="primary">Send all unsent to computer</button></div>
+    </section>
+    <div id="lib-list"></div>
+    <div id="lib-empty" class="card hint">Nothing saved yet.</div>
+    <div class="row"><button id="btn-clear-done" class="small">Delete all done cases</button></div>
   </div>
 
   <div id="toast" class="toast hidden"></div>

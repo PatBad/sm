@@ -28,7 +28,9 @@
   .status.error { background: #fee2e2; color: #991b1b; }
   .empty { color: #6b7280; text-align: center; padding: 40px 0; }
   .note { background: #fff; border-radius: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.08); margin-bottom: 20px; overflow: hidden; }
-  .note.old { opacity: .7; }
+  .note.entered .sec { display: none; }
+  .note.entered { opacity: .55; }
+  .note-head .entered-btn { background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
   .note-head { display: flex; align-items: baseline; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #eef0f3; background: #fbfaf6; }
   .note-head .label { font-weight: 600; font-size: 16px; flex: 1; }
   .note-head .time { color: #6b7280; font-size: 13px; }
@@ -85,6 +87,7 @@
   let listener = null;
   let idleTimer = null;
   const received = new Map();
+  const entered = new Set();
 
   function bumpIdle() {
     clearTimeout(idleTimer);
@@ -117,7 +120,7 @@
     box.textContent = "";
     list.forEach((note, idx) => {
       const card = document.createElement("article");
-      card.className = "note" + (idx > 0 ? " old" : "");
+      card.className = "note" + (entered.has(note._id) ? " entered" : "");
       const head = document.createElement("div");
       head.className = "note-head";
       const label = document.createElement("span");
@@ -127,12 +130,20 @@
       time.className = "time";
       time.textContent = "sent " + fmtTime(note.sentAt);
       head.append(label);
-      if (idx === 0) {
+      if (idx === 0 && !entered.has(note._id)) {
         const b = document.createElement("span");
         b.className = "badge"; b.textContent = "LATEST";
         head.append(b);
       }
-      head.append(time);
+      const eb = document.createElement("button");
+      eb.className = "entered-btn";
+      eb.textContent = entered.has(note._id) ? "Show again" : "Entered ✓";
+      eb.title = "Tick off once it's pasted into ezyVet";
+      eb.addEventListener("click", () => {
+        entered.has(note._id) ? entered.delete(note._id) : entered.add(note._id);
+        render();
+      });
+      head.append(time, eb);
       card.append(head);
 
       for (const [key, name] of SECTIONS) {
@@ -177,6 +188,7 @@
       onNote(note, meta) {
         if (!note || typeof note !== "object") return;
         note.sentAt = note.sentAt || meta.relayTime;
+        note._id = meta.id;
         received.set(meta.id, note);
         render();
         document.title = "● SOAP pickup — new note";
@@ -191,6 +203,7 @@
     if (listener) listener.stop();
     listener = null;
     received.clear();
+    entered.clear();
     sessionStorage.removeItem("sm_code");
     $("notes").textContent = "";
     $("code").value = "";
